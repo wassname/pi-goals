@@ -51,6 +51,7 @@ export function setup(opts: { choices?: Array<string | undefined>; judge?: Judge
 	const hooks = new Map<string, (event: any, ctx: any) => any>();
 	const commands = new Map<string, any>();
 	const tools = new Map<string, any>();
+	const renderers = new Map<string, any>();
 	const events = {
 		emit: (channel: string, data: unknown) => { for (const handler of [...(listeners.get(channel) ?? [])]) handler(data); },
 		on: (channel: string, handler: (data: unknown) => void) => {
@@ -97,6 +98,7 @@ export function setup(opts: { choices?: Array<string | undefined>; judge?: Judge
 		setActiveTools: (names: string[]) => { activeTools = [...names]; },
 		registerCommand: (name: string, command: any) => commands.set(name, command),
 		registerTool: (tool: any) => tools.set(tool.name, tool),
+		registerMessageRenderer: (customType: string, renderer: any) => renderers.set(customType, renderer),
 		on: (name: string, handler: any) => hooks.set(name, handler),
 		appendEntry: (customType: string, data: unknown) => branch.push({ type: "custom", customType, data: structuredClone(data) }),
 		sendMessage: (message: (typeof shown)[number]) => shown.push(message),
@@ -153,5 +155,5 @@ export function setup(opts: { choices?: Array<string | undefined>; judge?: Judge
 		await hook("agent_settled");
 		return state().file as string;
 	}
-	return { activeTools: () => activeTools, branch, commands, complete, ctx, cwd, edit, shell, events, hook, shown, notes, requests, agents, schedulerReceipt, sent, settle, state, ready, tools, wake, flush, pi };
+	return { activeTools: () => activeTools, branch, commands, complete, ctx, cwd, edit, shell, events, hook, shown, notes, requests, agents, schedulerReceipt, sent, settle, state, ready, tools, renderers, wake, flush, pi };
 }

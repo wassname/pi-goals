@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFi
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { ContextEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import type { UserMessage } from "./goals.js";
 import { appendEvidence, BEFORE_LINES, dialogue, keepPage, lastLines, lineCount, NOTE_LINES, NOTES, needsYou, noteIsReadable, PAGE_WORDS, READ_WORDS, section, split, stamp, widgetLines, wordCount } from "./goals.js";
@@ -21,6 +22,7 @@ const RECENT_MESSAGES = 5;
 const MESSAGE_CHARS = 4000;
 const LAST_REPLY_CHARS = 8000;
 const STOP_JUDGE_MS = 180_000;
+const STOP_LINE_CHARS = 140;
 /** Continuations after one wake from outside (the user, a reminder, a job notice): a mistaken reviewer cannot spin. */
 const MAX_CONTINUES = 10;
 interface State {
@@ -111,8 +113,11 @@ const run = promisify(execFile);
  * (seen with ps on Pi 1.6, 2026-11-27). A foreground child shares the parent's process and blocks its turn, so it never meets a stop. */
 export const SUBAGENT_RUNNER = "pi-subagents/runner-peer";
 
-/** How many processes below this one have `marker` in their command line. */
-export async function liveDescendants(marker = SUBAGENT_RUNNER, root = process.pid): Promise<number> {
+/** A background process of the process tool: a login shell started directly by Pi (\`bash -lc <command>\`). The bash
+ * tool runs \`bash -c\` and has finished by the time the agent stops (checked on Pi 1.6 and @aliou/pi-processes). */
+export const BACKGROUND_SHELL = /^\S*\/(ba|z|da)?sh -lc /;
+/** How many processes below this one are a pi-subagents runner, or a background process of the process tool. */
+export async function liveDescendants(root = process.pid): Promise<number> {
 	if (process.platform !== "linux" && process.platform !== "darwin") return 0;
 	const { stdout } = await run("ps", ["-eo", "pid=,ppid=,args="], { maxBuffer: 16 * 1024 * 1024 });
 	const rows = stdout.split("\n").map((line) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)).flatMap((match) => match ? [{ pid: Number(match[1]), ppid: Number(match[2]), args: match[3] }] : []);
@@ -121,7 +126,7 @@ export async function liveDescendants(marker = SUBAGENT_RUNNER, root = process.p
 		grew = false;
 		for (const row of rows) if (below.has(row.ppid) && !below.has(row.pid)) { below.add(row.pid); grew = true; }
 	}
-	return rows.filter((row) => row.pid !== root && below.has(row.pid) && row.args.includes(marker)).length;
+	return rows.filter((row) => row.pid !== root && below.has(row.pid) && (row.args.includes(SUBAGENT_RUNNER) || (row.ppid === root && BACKGROUND_SHELL.test(row.args)))).length;
 }
 
 const initial = (owner: string): State => ({ owner, phase: null, judge: true });
@@ -469,10 +474,11 @@ export default function piGoals(pi: ExtensionAPI): void {
 		ctx.signal?.addEventListener("abort", () => abort.abort(), { once: true });
 		const stale = () => abort.signal.aborted || current !== generation;
 		try {
-			// wassname 2026-11-27: "we used to wait if a subagent or subprocess was running ... and not mind the idles there".
-			// Its completion notice wakes the session, and the stop is reviewed then.
+			// wassname 2026-11-27: "we used to wait if a subagent or subprocess was running ... and not mind the idles there";
+			// "it's not really stopping as the proc or subagent will wake when done". Its notice wakes the session; if it
+			// never does, the hourly reminder does.
 			try { if (await liveDescendants()) return; }
-			catch (error) { ctx.ui.notify(`pi-goals could not list running subagents (${errorMessage(error)}); reviewing the stop anyway.`, "warning"); }
+			catch (error) { ctx.ui.notify(`pi-goals could not list background processes (${errorMessage(error)}); reviewing the stop anyway.`, "warning"); }
 			if (stale()) return;
 			let note = prompts.idle(state.file);
 			if (state.judge) {
@@ -483,14 +489,14 @@ export default function piGoals(pi: ExtensionAPI): void {
 				// The judge's comment and feedback are shown in the chat for the user, and removed from what the agent sees.
 				const aside = "error" in reviewed ? undefined : prompts.reviewerAside(reviewed.comment.trim(), (reviewed.feedback ?? "").trim());
 				if (!("error" in reviewed)) keepFeedback("stop", reviewed.feedback, reviewed.comment);
-				const entries = [...event.entries, ...(aside ? [{ type: "custom_message" as const, customType: USER_ONLY, content: aside, display: true }] : [])];
-				const stop = (content: string) => ({ type: "custom_message" as const, customType: "goals-stop", content, display: true });
+				const entries = [...event.entries, ...(aside ? [{ type: "custom_message" as const, customType: USER_ONLY, content: aside, display: true, details: { summary: `reviewer, for you: ${aside.split("\n")[1]?.replace(/^[^:]*: /, "")}` } }] : [])];
+				const stop = (content: string) => ({ type: "custom_message" as const, customType: "goals-stop", content, display: true, details: { summary: "error" in reviewed ? undefined : `stop reviewed: ${reviewed.verdict === "continue" ? "sent back" : reviewed.verdict} · ${reviewed.reason}` } });
 				if ("error" in reviewed) note = `${prompts.stopJudgeFailed(reviewed.error)} ${note}`;
 				else if (reviewed.verdict !== "continue") return { entries: [...entries, stop(prompts.stopAccepted(reviewed.verdict, reviewed.reason))] };
 				else { continues++; return { entries: [...entries, stop(prompts.stopContinue(reviewed.reason, reviewed.next) + prompts.skillsReminder(read()))], continue: true }; }
 			}
 			continues++;
-			return { entries: [...event.entries, { type: "custom_message" as const, customType: "goals-stop", content: note, display: true }], continue: true };
+			return { entries: [...event.entries, { type: "custom_message" as const, customType: "goals-stop", content: note, display: true, details: { summary: "stop: asked to carry on" } }], continue: true };
 		} finally {
 			if (stopReview === abort) stopReview = undefined;
 			refresh(ctx);
@@ -519,6 +525,16 @@ export default function piGoals(pi: ExtensionAPI): void {
 			if (watched()) page = split(read()).page;
 		} catch (error) { ctx.ui.notify(String(error), "error"); }
 	});
+	// Each stop adds up to two messages; they show one dim line each, and Ctrl+O shows them in full.
+	for (const customType of ["goals-stop", USER_ONLY]) {
+		pi.registerMessageRenderer<{ summary?: string }>(customType, (message, { expanded }, theme) => {
+			const text = typeof message.content === "string" ? message.content : "";
+			const summary = message.details?.summary;
+			if (expanded || !summary) return new Text(text, 0, 0);
+			const line = summary.replace(/\s+/g, " ");
+			return new Text(theme.fg("dim", `◦ ${line.length > STOP_LINE_CHARS ? `${line.slice(0, STOP_LINE_CHARS)}… (ctrl+o)` : line}`), 0, 0);
+		});
+	}
 	pi.on("session_shutdown", async () => { generation++; stopReview?.abort(); });
 
 	pi.registerTool({

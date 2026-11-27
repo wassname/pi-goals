@@ -42,6 +42,12 @@ describe("stop review", () => {
 		expect(stop.content).not.toMatch(/spectrum direction/);
 		const aside = out.entries.find((e: any) => e.customType === "goals-user-only");
 		expect(aside).toMatchObject({ display: true, content: expect.stringMatching(/comment: The demo runs on a spectrum direction/) });
+		// Each shows one dim line, and the whole text when expanded.
+		const theme = { fg: (_c: string, t: string) => t };
+		const render = (m: any, expanded: boolean) => h.renderers.get(m.customType)({ ...m, role: "custom" }, { expanded, outputPad: 0 }, theme).render(200);
+		expect(render(stop, false)).toEqual([expect.stringMatching(new RegExp(`^◦ stop reviewed: ${kind} · Job 1623`))]);
+		expect(render(aside, false)).toEqual([expect.stringMatching(/^◦ reviewer, for you: The demo runs on a spectrum direction/)]);
+		expect(render(stop, true).join("\n")).toContain("[pi-goals: stop]");
 		// The context hook removes it before the agent sees the conversation.
 		const context = await h.hook("context", { messages: [{ role: "user", content: "go" }, { role: "custom", customType: "goals-user-only", content: aside.content }] });
 		expect(context.messages).toEqual([{ role: "user", content: "go" }]);
@@ -91,10 +97,14 @@ describe("stop review", () => {
 		expect(h.ctx.status).toMatch(/^goal working/);
 	});
 
-	it("leaves the agent idle while a subagent of this session is running, and reviews the stop once it has exited", async () => {
-		const h = await working(verdict({ verdict: "continue", reason: "r", next: "n", comment: "" }));
+	it.each([
 		// A real child process whose command line carries the runner's path, as a background subagent's does.
-		const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)", "--", `/x/node_modules/${SUBAGENT_RUNNER}-preload.mjs`], { stdio: "ignore" });
+		["subagent", () => spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)", "--", `/x/node_modules/${SUBAGENT_RUNNER}-preload.mjs`], { stdio: "ignore" })],
+		// A background process of the process tool: a login shell started directly by Pi.
+		["background process", () => spawn("/bin/bash", ["-lc", "sleep 30"], { stdio: "ignore", detached: true })],
+	])("leaves the agent idle while a %s of this session is running, and reviews the stop once it has exited", async (_kind, start) => {
+		const h = await working(verdict({ verdict: "continue", reason: "r", next: "n", comment: "" }));
+		const child = (start as () => ReturnType<typeof spawn>)();
 		try {
 			await expect.poll(() => liveDescendants()).toBe(1);
 			expect(await h.settle("Helper is drawing the map.")).toBeUndefined();
@@ -103,7 +113,7 @@ describe("stop review", () => {
 			child.kill();
 			await new Promise((resolve) => child.once("exit", resolve));
 		}
-		expect(await liveDescendants()).toBe(0);
+		await expect.poll(() => liveDescendants()).toBe(0);
 		expect((await h.settle()).continue).toBe(true);
 	});
 
