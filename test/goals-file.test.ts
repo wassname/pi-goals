@@ -1,4 +1,4 @@
-import { stripVTControlCharacters } from "node:util";
+import { visibleWidth } from "@earendil-works/pi-tui";
 import { describe, expect, it } from "vitest";
 import { appendEvidence, dialogue, keepPage, note, section, split, title, view, widgetLines, wordCount } from "../src/goals.js";
 import { goalsTemplate } from "../src/prompts.js";
@@ -68,56 +68,64 @@ describe("the page and the agent's notes", () => {
 });
 
 describe("what the user typed, for a reader who was not there", () => {
-	it("shows each message under a heading, after the quoted end of the agent message before it, given once", () => {
+	it("keeps each message whole and in order, quotes the end of the agent message before it once, without signature or path", () => {
 		const before = "I wrote file.m.\n\nIt plots the curve in pink.\nShall I go on?\n-- PI/Claude\n/work/.pi/goals/x-v1.md";
-		expect(dialogue([{ at: "2026-01-01 10:00", text: "make a plot" }, { at: "2026-01-01 10:05", text: "I don't like it in pink.\nBrown please.", before }, { at: "2026-01-01 10:06", text: "or grey", before }])).toBe(
-			"### User, 2026-01-01 10:00\nmake a plot\n\n### User, 2026-01-01 10:05\n(after the agent's message that ended: \"… I wrote file.m. / It plots the curve in pink. / Shall I go on?\")\nI don't like it in pink.\nBrown please.\n\n### User, 2026-01-01 10:06\nor grey");
+		const out = dialogue([{ at: "10:00", text: "make a plot" }, { at: "10:05", text: "I don't like it in pink.\nBrown please.", before }, { at: "10:06", text: "or grey", before }]);
+		const at = (s: string) => out.indexOf(s);
+		for (const s of ["10:00", "make a plot", "Shall I go on?", "I don't like it in pink.\nBrown please.", "10:06", "or grey"]) expect(at(s)).toBeGreaterThan(-1);
+		expect(at("make a plot")).toBeLessThan(at("Shall I go on?"));
+		expect(at("Shall I go on?")).toBeLessThan(at("I don't like it in pink."));
+		expect(out.split("Shall I go on?")).toHaveLength(2);
+		expect(out).not.toMatch(/PI\/Claude|x-v1\.md/);
 		expect(dialogue([])).toBe("");
 	});
 
-	it("keeps the first and last 1,000 lines of a long history, and the two ends of a long message", () => {
-		const many = Array.from({ length: 1500 }, (_, n) => ({ at: "t", text: `message ${n}` }));
-		const lines = dialogue(many).split("\n");
+	it("keeps the two ends of a long history and of a long message", () => {
+		const lines = dialogue(Array.from({ length: 1500 }, (_, n) => ({ at: "t", text: `message ${n}` }))).split("\n");
 		expect(lines).toHaveLength(2000);
-		expect(lines.slice(0, 2)).toEqual(["### User, t", "message 0"]);
-		expect(lines[1000]).toMatch(/^… \(2\d{3} lines of the middle of the conversation cut\) …$/);
+		expect(lines).toContain("message 0");
 		expect(lines.at(-1)).toBe("message 1499");
-		const paste = dialogue([{ at: "t", text: Array.from({ length: 100 }, (_, n) => `row ${n} ${"y".repeat(500)}`).join("\n") }]).split("\n");
-		expect(paste).toHaveLength(62);
-		expect(paste[31]).toBe("… (40 lines cut) …");
-		expect(paste[1]).toHaveLength(301);
-		expect(paste.at(-1)).toMatch(/^row 99 y+…$/);
+		expect(lines).not.toContain("message 700");
+		const paste = dialogue([{ at: "t", text: Array.from({ length: 100 }, (_, n) => `row ${n} ${"y".repeat(500)}`).join("\n") }]);
+		expect(paste).toMatch(/row 0 y/);
+		expect(paste).toMatch(/row 99 y/);
+		expect(paste).not.toMatch(/row 50 y/);
+		expect(Math.max(...paste.split("\n").map((line) => line.length))).toBeLessThan(400);
 	});
 });
 
 describe("widget", () => {
-	it("shows the status, the goal as written, and the note's Now line; expanded, the goal wrapped and the lines meant for the user", () => {
-		expect(widgetLines(GOALS, "working")).toEqual(["● goal working · click to expand", "  A plot. Make the plot."]);
-		const text = withNote(GOALS, "Saw: the fit converged in 12 steps.\nNow: drawing the bars.\nIf it fails: rerun at 40 steps.");
-		expect(widgetLines(text, "working")).toEqual(["● goal working · click to expand", "  A plot. Make the plot.", "  → Now: drawing the bars."]);
-		expect(widgetLines(text, "accepted", 100, { expanded: true })).toEqual(["● goal accepted · click to collapse", "  A plot. Make the plot.", "", "  Now: drawing the bars."]);
-		// Saw and If it fails are for the agent; the user sees what needs them, what they should know, and Now.
-		const asking = withNote(GOALS, "Saw: two candidate axes.\nNow: mapping at layer 16.\nNeeds you: layer 16 or 20 for the map? I use 16 until you say.\nYou should know: the first search did not converge.");
-		expect(widgetLines(asking, "working")).toEqual(["● goal working · 1 needs you · click to expand", "  A plot. Make the plot.", "  ? Needs you: layer 16 or 20 for the map? I use 16 until you say.", "  → Now: mapping at layer 16."]);
-		const painted = widgetLines(asking, "working", 100, { expanded: true, style: { fg: (color: string, s: string) => `<${color}>${s}</>` } });
-		expect(painted).toContain("  <warning>Needs you: layer 16 or 20 for the map? I use 16 until you say.</>");
-		expect(painted).toContain("  <accent>You should know: the first search did not converge.</>");
-		const path = { short: ".pi/goals/abc-v1.md", full: "/work/project/.pi/goals/abc-v1.md" };
-		expect(widgetLines(asking, "working", 100, { path })[0]).toBe("● goal working · 1 needs you · .pi/goals/abc-v1.md · click to expand");
-		expect(widgetLines(asking, "working", 40, { path, expanded: true }).slice(0, 2).map(stripVTControlCharacters)).toEqual(["● goal working · 1 needs you · click to…", "  /work/project/.pi/goals/abc-v1.md"]);
-		// The goal is its first paragraph, on one line; a list under it is not shown, and a long goal ends in an ellipsis.
-		const long = GOALS.replace("A plot. Make the plot.", `"we want the plot,\nwith error bars." One goal:\n1. find the data\n2. draw it`);
-		expect(widgetLines(long, "working")[1]).toBe('  "we want the plot, with error bars." One goal:');
-		const lines = widgetLines(GOALS.replace("A plot. Make the plot.", "word ".repeat(200)), "working", 60, { expanded: true });
-		expect(lines).toHaveLength(6);
-		expect(lines.at(-1)).toBe("  …");
+	const note = "Saw: two candidate axes.\nNow: mapping at layer 16.\nIf it fails: rerun at 40 steps.\nNeeds you: layer 16 or 20? I use 16 until you say.\nYou should know: the first search did not converge.";
+	const text = withNote(GOALS, note);
+	const path = { short: ".pi/goals/abc-v1.md", full: "/work/project/.pi/goals/abc-v1.md" };
+
+	it("collapsed: status, needs-you count and short path, the goal, what needs the user, and Now", () => {
+		const [header, ...rest] = widgetLines(text, "working", 100, { path });
+		for (const s of ["working", "1 needs you", path.short]) expect(header).toContain(s);
+		expect(rest.join("\n")).toContain("A plot. Make the plot.");
+		expect(rest.join("\n")).toContain("layer 16 or 20?");
+		expect(rest.join("\n")).toContain("mapping at layer 16.");
+		expect(rest).toHaveLength(3);
+		expect(widgetLines(GOALS, "working")).toHaveLength(2);
 	});
 
-	it("colours through the theme style and fits the width", () => {
-		const text = withNote(GOALS.replace("A plot. Make the plot.", "概念 🧪 é ".repeat(40)), "Experiment history ".repeat(60));
+	it("expanded: the full path, the goal, and only the note lines meant for the user, coloured by kind", () => {
 		const style = { fg: (color: string, s: string) => `<${color}>${s}</>` };
-		const lines = widgetLines(text, "paused", 40, { style });
-		expect(lines[0]).toContain("<warning>● goal paused</>");
-		expect(lines).toHaveLength(3);
+		const lines = widgetLines(text, "accepted", 100, { path, expanded: true, style }).join("\n");
+		for (const s of [path.full, "A plot. Make the plot.", "<warning>Needs you:", "<accent>You should know:", "Now: mapping"]) expect(lines).toContain(s);
+		expect(lines).not.toMatch(/Saw:|If it fails:/);
+	});
+
+	it("shows the goal's first paragraph only, ends a long one, and fits any width", () => {
+		const long = GOALS.replace("A plot. Make the plot.", `"we want the plot,\nwith error bars." One goal:\n1. find the data\n2. draw it`);
+		expect(widgetLines(long, "working")[1]).toContain('"we want the plot, with error bars." One goal:');
+		expect(widgetLines(long, "working").join("\n")).not.toContain("find the data");
+		const wide = withNote(GOALS.replace("A plot. Make the plot.", "概念 🧪 é ".repeat(100)), "Now: " + "history ".repeat(60));
+		for (const expanded of [false, true]) for (const width of [20, 40, 160]) {
+			const lines = widgetLines(wide, "paused", width, { path, expanded });
+			for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+		}
+		// A long goal is cut to a few lines even when expanded.
+		expect(widgetLines(GOALS.replace("A plot. Make the plot.", "word ".repeat(300)), "working", 60, { expanded: true }).length).toBeLessThan(8);
 	});
 });

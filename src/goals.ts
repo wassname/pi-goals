@@ -155,7 +155,7 @@ export function widgetLines(text: string, status: string, width = 100, { expande
 	if (!expanded) return [clip(header), clip(`  ${goal}`), ...asks.map((line) => clip(`  ${s.fg("warning", "?")} ${paint(line)}`)), ...(now ? [clip(`  ${s.fg("dim", "→")} ${now}`)] : [])];
 	const told = wrap(goal, "");
 	const shown = [...asks, ...know, ...(now ? [now] : [])];
-	return [clip(header), ...(path ? [s.fg("dim", `  ${path.full}`)] : []), ...told.slice(0, WIDGET_GOAL_LINES), ...(told.length > WIDGET_GOAL_LINES ? [s.fg("dim", "  …")] : []), ...(shown.length ? [""] : []), ...shown.flatMap((line) => wrap(paint(line), "  "))];
+	return [clip(header), ...(path ? [clip(s.fg("dim", `  ${path.full}`))] : []), ...told.slice(0, WIDGET_GOAL_LINES), ...(told.length > WIDGET_GOAL_LINES ? [s.fg("dim", "  …")] : []), ...(shown.length ? [""] : []), ...shown.flatMap((line) => wrap(paint(line), "  "))];
 }
 
 /** Local time: agents write notes from the local clock they see. */
