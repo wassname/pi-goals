@@ -127,6 +127,7 @@ When the user agrees with the goal and the mock-up, call RequestPlanReview. Only
 export function planningState(path: string): string {
 	return `[pi-goals: planning] Only ${path} and notes under slop/ (for example oracle briefs) may be written. Explore read-only, ask the user about consequential choices, and do not start work. The plan is not approved until the user chooses Ready.`;
 }
+export const planningCancelled = "[pi-goals] The user ended goals planning without approving the draft. Do not continue drafting or start work on that draft. Respond to the user's own messages normally; no Ready selection is needed for ordinary requests.";
 export const pageIncomplete = `The goals file needs ## Goal and ## ${NOTES} before Ready.`;
 export const replan = (path: string) => `[pi-goals: planning] The user reopened the approved page for changes: ${path}. Work has stopped until they choose Ready again. If their last messages do not say what to change, ask. Change only what they ask for, in their words; leave the rest of the page as it is, and keep it to one page. Then call RequestPlanReview. Only the goals file and notes under slop/ may be written meanwhile.`;
 export const pageTooLong = (read: number, words: number) => `## Goal and ## Result mock-up have ${read} words (at most ${READ_WORDS}: the user reads them before Ready), and the page above ## ${NOTES} has ${words} (at most ${PAGE_WORDS}). Do not pack lines: cut, or put detail in a file under slop/ or docs/ and link it.`;

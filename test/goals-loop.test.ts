@@ -63,6 +63,50 @@ describe("planning and Ready", () => {
 		expect(await h.hook("before_agent_start")).toBeUndefined();
 	});
 
+	// PI/OpenAI: Pi may deliver a queued planning steer after Clear, or replay one it already delivered.
+	it.each(["before delivery", "after delivery", "after reload"])("ends planning when cleared %s without approving the draft", async timing => {
+		const h = setup({ choices: ["Ready"] });
+		const command = (arg: string) => h.commands.get("goals").handler(arg, h.ctx);
+		await command("new plot the data");
+		const file = h.state().file as string;
+		writeFileSync(file, GOALS);
+		const user = (text: string) => ({ role: "user", content: [{ type: "text", text }] });
+		const planning = user(h.sent[0].text);
+		const request = user("Edit an unrelated file.");
+		const messages = timing === "before delivery" ? [request, planning] : [planning, request];
+		if (timing !== "before delivery") {
+			expect(await h.hook("context", { messages: [planning] })).toBeUndefined();
+			await h.tools.get("RequestPlanReview").execute();
+		}
+		const sent = h.sent.length;
+		await command("clear");
+		if (timing === "after reload") await h.hook("session_start");
+		const context = (await h.hook("context", { messages }))?.messages ?? messages;
+		expect(context).toHaveLength(messages.length + 1);
+		expect(context.slice(0, -1)).toEqual(messages);
+		expect(context.at(-1)).toMatchObject({ role: "custom", customType: "goals-planning-cancelled" });
+		expect(h.state().phase).toBeNull();
+		expect(readFileSync(file, "utf8")).toBe(GOALS);
+		expect(await h.hook("tool_call", { toolName: "edit", input: { path: "other.ts" } })).toBeUndefined();
+		await h.hook("agent_settled");
+		expect(h.sent).toHaveLength(sent);
+		expect(h.shown).toHaveLength(0);
+
+		await command("new another goal");
+		expect(await h.hook("context", { messages: [user(h.sent.at(-1)!.text)] })).toBeUndefined();
+	});
+
+	it("finishes a draft edit that was already running when the user cleared", async () => {
+		const h = setup();
+		await h.commands.get("goals").handler("new", h.ctx);
+		const file = h.state().file;
+		await h.hook("tool_call", { toolName: "edit", toolCallId: "draft", input: { path: file } });
+		await h.commands.get("goals").handler("clear", h.ctx);
+		writeFileSync(file, GOALS);
+		expect(await h.hook("tool_result", { toolName: "edit", toolCallId: "draft", content: [] })).toBeUndefined();
+		expect(readFileSync(file, "utf8")).toBe(GOALS);
+	});
+
 	it("a review request is dropped when a later message arrives, and Discuss returns to chat", async () => {
 		const h = setup({ choices: ["Discuss in chat"] });
 		await h.commands.get("goals").handler("new", h.ctx);

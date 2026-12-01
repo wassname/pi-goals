@@ -28,6 +28,7 @@ const MAX_CONTINUES = 10;
 interface State {
 	owner: string;
 	phase: "planning" | "working" | "paused" | null;
+	planningCancelled?: true;
 	reminderSource?: string;
 	/** The scheduler could not be used, so there are no reminders. */
 	reminderWarning?: boolean;
@@ -156,6 +157,7 @@ export default function piGoals(pi: ExtensionAPI): void {
 	let continues = 0;
 	let toolCalls = 0;
 	let stopReview: AbortController | undefined;
+	const textBefore = new Map<string, string>();
 	const persist = () => pi.appendEntry(STATE, { ...state });
 	// A judge's comment to the user and its feedback on the review itself: kept in the session file, never sent to the agent.
 	const keepFeedback = (review: string, feedback = "", comment = "") => { if (feedback.trim() || comment.trim()) pi.appendEntry(JUDGE_NOTES, { at: stamp(), review, comment: comment.trim(), feedback: feedback.trim() }); };
@@ -238,6 +240,15 @@ export default function piGoals(pi: ExtensionAPI): void {
 		generation++; persist(); refresh(ctx);
 	}
 
+	function clear(ctx: ExtensionContext) {
+		const planningCancelled = state.phase === "planning" || state.planningCancelled;
+		if (state.token) pause(ctx);
+		state = { ...initial(ctx.sessionManager.getSessionId()), planningCancelled };
+		generation++; resyncDue = false; reviewRequested = false;
+		textBefore.clear();
+		persist(); refresh(ctx);
+	}
+
 	const notice = (message: string) => pi.sendMessage({ customType: "goals-startup", content: message, display: true }, { triggerTurn: false });
 	function scheduleReminder(ctx: ExtensionContext) {
 		try {
@@ -282,7 +293,7 @@ export default function piGoals(pi: ExtensionAPI): void {
 					if (edited !== undefined) save(edited);
 					continue;
 				}
-				if (choice === "Cancel") { state = initial(state.owner); generation++; persist(); refresh(ctx); }
+				if (choice === "Cancel") clear(ctx);
 				return;
 			}
 		} finally { reviewing = false; }
@@ -295,12 +306,7 @@ export default function piGoals(pi: ExtensionAPI): void {
 				let arg = args.trim();
 				if (!arg) arg = (await ctx.ui.select("Goals", state.file ? ["review", "replan", "pause", "resume", "clear"] : ["new"])) ?? "";
 				if (!arg) return;
-				if (arg === "clear") {
-					if (state.token) pause(ctx);
-					state = initial(ctx.sessionManager.getSessionId());
-					generation++; resyncDue = false; reviewRequested = false;
-					persist(); refresh(ctx); return;
-				}
+				if (arg === "clear") return clear(ctx);
 				if (arg === "pause") { if (state.phase === "working") pause(ctx); return; }
 				if (arg === "replan") {
 					if (state.phase !== "working" && state.phase !== "paused") throw new Error("Replan reopens an approved goal page; use /goals new first.");
@@ -334,7 +340,7 @@ export default function piGoals(pi: ExtensionAPI): void {
 				const file = join(dir, `${suffix}-v${Math.max(0, ...taken) + 1}.md`);
 				writeFileSync(file, prompts.goalsTemplate, { flag: "wx" });
 				page = split(prompts.goalsTemplate).page;
-				state = { ...state, owner: ctx.sessionManager.getSessionId(), phase: "planning", file, done: undefined };
+				state = { ...state, owner: ctx.sessionManager.getSessionId(), phase: "planning", file, done: undefined, planningCancelled: undefined };
 				generation++; reviewRequested = false; resyncDue = false;
 				persist(); refresh(ctx);
 				// Slash commands skip the input hook; keep the user's opening words too.
@@ -414,6 +420,8 @@ export default function piGoals(pi: ExtensionAPI): void {
 		const shown = event.messages.filter((message) => message.role !== "custom" || message.customType !== USER_ONLY);
 		const quiet = state.phase === "working" ? quietSubagentNotices(shown) : shown;
 		const messages = quiet.length === event.messages.length && quiet.every((message, index) => message === event.messages[index]) ? event.messages : quiet;
+		// PI/OpenAI: a queued planning steer can arrive after Clear. Project the current state last without queuing a turn.
+		if (state.planningCancelled) return { messages: [...messages, { role: "custom" as const, customType: "goals-planning-cancelled", content: prompts.planningCancelled, display: false, timestamp: Date.now() }] };
 		if (state.file && resyncDue) {
 			resyncDue = false;
 			return { messages: [...messages, { role: "user" as const, content: [{ type: "text" as const, text: resyncText(ctx) }], timestamp: Date.now() }] };
@@ -429,7 +437,6 @@ export default function piGoals(pi: ExtensionAPI): void {
 
 	// The page is the user's: an agent edit to it is undone, and its notes are kept. Agents also edit the file from the
 	// shell (seen 2026-11-27: nine python edits in one planning turn), so a command that names the file counts as an edit.
-	const textBefore = new Map<string, string>();
 	const namesGoalsFile = (command: string) => command.includes(basename(state.file!)) || command.includes(".pi/goals/");
 	pi.on("tool_call", async (event, ctx) => {
 		toolCalls++;
