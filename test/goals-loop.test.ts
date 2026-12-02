@@ -64,8 +64,9 @@ describe("planning and Ready", () => {
 	});
 
 	// PI/OpenAI: Pi may deliver a queued planning steer after Clear, or replay one it already delivered.
-	it.each(["before delivery", "after delivery", "after reload"])("ends planning when cleared %s without approving the draft", async timing => {
-		const h = setup({ choices: ["Ready"] });
+	it.each(["before delivery", "after delivery", "after reload", "from the review menu"])("ends planning %s without approving the draft", async timing => {
+		const cancelInMenu = timing === "from the review menu";
+		const h = setup({ choices: [cancelInMenu ? "Cancel" : "Ready"] });
 		const command = (arg: string) => h.commands.get("goals").handler(arg, h.ctx);
 		await command("new plot the data");
 		const file = h.state().file as string;
@@ -79,18 +80,20 @@ describe("planning and Ready", () => {
 			await h.tools.get("RequestPlanReview").execute();
 		}
 		const sent = h.sent.length;
-		await command("clear");
+		if (cancelInMenu) await h.hook("agent_settled");
+		else await command("clear");
 		if (timing === "after reload") await h.hook("session_start");
 		const context = (await h.hook("context", { messages }))?.messages ?? messages;
 		expect(context).toHaveLength(messages.length + 1);
 		expect(context.slice(0, -1)).toEqual(messages);
 		expect(context.at(-1)).toMatchObject({ role: "custom", customType: "goals-planning-cancelled" });
 		expect(h.state().phase).toBeNull();
+		await expect(h.tools.get("RequestPlanReview").execute()).rejects.toThrow();
 		expect(readFileSync(file, "utf8")).toBe(GOALS);
 		expect(await h.hook("tool_call", { toolName: "edit", input: { path: "other.ts" } })).toBeUndefined();
 		await h.hook("agent_settled");
 		expect(h.sent).toHaveLength(sent);
-		expect(h.shown).toHaveLength(0);
+		expect(h.shown.map(m => m.customType)).toEqual(cancelInMenu ? ["goals-draft"] : []);
 
 		await command("new another goal");
 		expect(await h.hook("context", { messages: [user(h.sent.at(-1)!.text)] })).toBeUndefined();
