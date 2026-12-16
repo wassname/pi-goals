@@ -464,8 +464,8 @@ export default function piGoals(pi: ExtensionAPI): void {
 		if (notes.length) return { content: [...event.content, ...notes.map((note) => ({ type: "text" as const, text: note }))] };
 	});
 
-	// A stop with the goal open. A fresh judge reads the page, the note and the last message; unless a named job will
-	// wake the agent or only the user can decide, the agent is sent back with the reviewer's one finding.
+	// A stop with the goal open. A fresh judge checks the big picture on the page, the note and the last message;
+	// unless real work that the agent named is running or only the user can decide, the agent is nudged back on track.
 	pi.on("agent_before_settle", async (event, ctx) => {
 		const ran = toolCalls;
 		toolCalls = 0;
@@ -490,14 +490,15 @@ export default function piGoals(pi: ExtensionAPI): void {
 			let note = prompts.idle(state.file);
 			if (state.judge) {
 				ctx.ui.setStatus("goals", "reviewing the stop …");
-				const task = prompts.stopTask({ text: read(), path: state.file, last: lastReply(event.context.llmMessages), history: history(ctx) });
+				const reminderId = state.token ? loopTaskId(ctx, state.token) : undefined;
+				const task = prompts.stopTask({ text: read(), path: state.file, last: lastReply(event.context.llmMessages), history: history(ctx), reminderId });
 				const reviewed = stopVerdict(await runJudge(pi.events, { task, schema: prompts.stopSchema, cwd: ctx.cwd, model: judgeModel(ctx) }, abort.signal, { startMs: 15_000, totalMs: STOP_JUDGE_MS }));
 				if (stale()) return;
 				// The judge's comment and feedback are shown in the chat for the user, and removed from what the agent sees.
 				const aside = "error" in reviewed ? undefined : prompts.reviewerAside(reviewed.comment.trim(), (reviewed.feedback ?? "").trim());
 				if (!("error" in reviewed)) keepFeedback("stop", reviewed.feedback, reviewed.comment);
 				const entries = [...event.entries, ...(aside ? [{ type: "custom_message" as const, customType: USER_ONLY, content: aside, display: true, details: { summary: `reviewer, for you: ${aside.split("\n")[1]?.replace(/^[^:]*: /, "")}` } }] : [])];
-				const stop = (content: string) => ({ type: "custom_message" as const, customType: "goals-stop", content, display: true, details: { summary: "error" in reviewed ? undefined : `stop reviewed: ${reviewed.verdict === "continue" ? "sent back" : reviewed.verdict} · ${reviewed.reason}` } });
+				const stop = (content: string) => ({ type: "custom_message" as const, customType: "goals-stop", content, display: true, details: { summary: "error" in reviewed ? undefined : `stop reviewed: ${reviewed.verdict} · ${reviewed.reason}` } });
 				if ("error" in reviewed) note = `${prompts.stopJudgeFailed(reviewed.error)} ${note}`;
 				else if (reviewed.verdict !== "continue") return { entries: [...entries, stop(prompts.stopAccepted(reviewed.verdict, reviewed.reason))] };
 				else { continues++; return { entries: [...entries, stop(prompts.stopContinue(reviewed.reason, reviewed.next) + prompts.skillsReminder(read()))], continue: true }; }
