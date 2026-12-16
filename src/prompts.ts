@@ -185,6 +185,7 @@ export function skillsReminder(text: string): string {
 	return line ? `\nThe user's skills for this goal (load each at its stage): ${line.replace(/^\s*-\s*skills:\s*/i, "")}` : "";
 }
 export const stopContinue = (reason: string, next: string) => `[pi-goals: stop] Automated perspective check, not a message from the user. A fresh reader looked at the goal, your note and your last message, not your session.\n\nPerspective: ${reason}${next ? `\nNext: ${next}` : ""}\n\nIt cannot see what you ran, so it can be wrong about facts. If it is, say why in one line and take your own next step. Otherwise keep your eyes on the goal, take the next concrete step, update ## ${NOTES}, and keep going.`;
+export const stopStepBack = (reason: string, next: string) => `[pi-goals: stop] Automated step-back, not a message from the user. A fresh reader looked at the goal, your note and your last message, and thinks you may be zoomed in too close.\n\nPerspective: ${reason}${next ? `\nRe-aim: ${next}` : ""}\n\nBefore running another local check, zoom all the way out for one breath:\n- What would the user actually want if they saw what you see now (their real goal, not a literal rule or proxy)?\n- Are you optimizing a safeguard, metric, or side path instead of moving the real deliverable?\nIt cannot see what you ran, so if it misread the facts say why in one line. Otherwise re-aim from the original goal, update ## ${NOTES}, and take the simplest real step forward.`;
 export const stopAccepted = (verdict: string, reason: string) => `[pi-goals: stop] The stop reviewer accepted this stop (${verdict}): ${reason}`;
 export const reviewerAside = (comment: string, feedback: string) => comment || feedback ? `[pi-goals: for the user only; the agent does not see this]${comment ? `\nStop reviewer's comment: ${comment}` : ""}${feedback ? `\nFeedback on the review itself: ${feedback}` : ""}` : undefined;
 
@@ -196,11 +197,12 @@ Ask one big-picture question: is real work moving the user's goal forward, or is
 Choose one verdict:
 - "wait": real work toward the goal is actively running and will wake the agent when it finishes (a compute job, build, download, subagent, or background run). A polling timer checking unchanged conditions while nothing runs is not "wait"${input.reminderId ? `, and this goal's own hourly reminder (${input.reminderId}) is never a running job` : ""}.
 - "blocked": the user's latest message asked it to stop or wait, or it hit a genuine decision or limit that only the user can resolve and no other goal work can proceed. A routine choice it can make, act on, and report is not blocked.
-- "continue": the goal is open and the agent stopped without real work running, or is stuck — stalling over a guideline or safeguard instead of taking the next real step, repeating an unchanged check, stopping on an inconclusive search, or drifting away from what the user actually asked for.
+- "continue": the direction is fine, the goal is still open, and the agent simply stopped early without starting the next concrete step or naming a running job.
+- "step_back": the agent is zoomed in too close — stuck in hesitation, busywork, polishing a guideline/safeguard, optimizing a proxy, repeating an unchanged check, stopping on an inconclusive search, or drifting away from the user's true extrapolated intent (what the user would actually want if they saw what the agent sees now).
 
 Keep perspective:
 - If real work on the goal is visibly running, let it run ("wait"). Do not interrupt active progress over minor edge cases, phrasing, or imperfect safeguards — put any real tradeoff in "comment" for the user instead.
-- If you return "continue", give one clear, plain big-picture point (at most two sentences) and one concrete next step ("next"). Do not lecture, list nitpicks, or write a research plan.
+- If you return "continue" or "step_back", give one clear, plain big-picture point (at most two sentences) and one concrete next step or re-aim ("next"). Do not lecture, list nitpicks, or write a research plan.
 
 Return verdict, reason (at most two sentences), next (one sentence, empty for wait/blocked), comment (one sentence for the user only on the single tradeoff or risk they would pay for missing — usually empty, never trivia), and feedback (for maintainers of this review if the prompt or inputs had a gap — empty if none).
 
@@ -220,7 +222,7 @@ export const stopSchema = {
 	type: "object",
 	additionalProperties: false,
 	required: ["verdict", "reason", "next", "comment", "feedback"],
-	properties: { verdict: { type: "string", enum: ["continue", "wait", "blocked"] }, reason: { type: "string" }, next: { type: "string" }, comment: { type: "string" }, feedback: { type: "string" } },
+	properties: { verdict: { type: "string", enum: ["continue", "step_back", "wait", "blocked"] }, reason: { type: "string" }, next: { type: "string" }, comment: { type: "string" }, feedback: { type: "string" } },
 };
 
 // 6. CompleteGoal, agent side.

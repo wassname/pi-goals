@@ -33,7 +33,7 @@ export interface JudgeVerdict {
 	missing: string;
 }
 export interface StopVerdict {
-	verdict: "continue" | "wait" | "blocked";
+	verdict: "continue" | "step_back" | "wait" | "blocked";
 	reason: string;
 	next: string;
 	comment: string;
@@ -126,7 +126,7 @@ function signOffVerdict(value: unknown): JudgeVerdict | undefined {
 export function stopVerdict(result: JudgeResult): StopVerdict | { error: string } {
 	if (!result.ok) return { error: result.error };
 	const v = result.value as StopVerdict;
-	if (!["continue", "wait", "blocked"].includes(v.verdict) || typeof v.reason !== "string" || !v.reason.trim() || typeof v.next !== "string" || typeof v.comment !== "string") return { error: NO_VERDICT };
+	if (!["continue", "step_back", "wait", "blocked"].includes(v.verdict) || typeof v.reason !== "string" || !v.reason.trim() || typeof v.next !== "string" || typeof v.comment !== "string") return { error: NO_VERDICT };
 	return v;
 }
 

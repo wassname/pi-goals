@@ -27,9 +27,18 @@ describe("stop review", () => {
 		for (const kept of ["did not converge", "Next: Rerun with 40 steps.", "not a message from the user", "can be wrong"]) expect(out.entries[1].content).toContain(kept);
 		const request = h.requests[0];
 		expect(request).toMatchObject({ agent: "pi-goals-judge", context: "fresh", model: "p/m" });
-		expect(request.result.schema.properties.verdict.enum).toEqual(["continue", "wait", "blocked"]);
+		expect(request.result.schema.properties.verdict.enum).toEqual(["continue", "step_back", "wait", "blocked"]);
 		for (const seen of ["Make the plot.", "waiting for the user to pick", "The GPU is idle until you choose.", "(after the agent's message that ended: \"… Drew view 100. / Options: (a) replicate, (b) larger scale, (c) write up. / It waits for your pick.\")\nI'm afk, don't wait for me", "hourly reminder (t1)"]) expect(request.task).toContain(seen);
 		expect(h.agents[0].definition.tools).toEqual(["read", "grep", "find", "ls"]);
+	});
+
+	it("treats step_back as a continuation that zooms back out to the user's real goal", async () => {
+		const h = await working(verdict({ verdict: "step_back", reason: "Spending hours polishing mock tests instead of running the real pilot.", next: "Launch the 1-prompt pilot now.", comment: "" }));
+		const out = await h.settle("27 mock tests pass; no run started.");
+		expect(out.continue).toBe(true);
+		const stop = out.entries.find((e: any) => e.customType === "goals-stop");
+		expect(stop.details.summary).toBe("stop reviewed: step_back · Spending hours polishing mock tests instead of running the real pilot.");
+		for (const kept of ["zoomed in too close", "Re-aim: Launch the 1-prompt pilot now.", "what you see now"]) expect(stop.content).toContain(kept);
 	});
 
 	it.each(["wait", "blocked"])("accepts a stop the judge calls %s: a visible note and no continuation", async (kind) => {

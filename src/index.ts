@@ -500,8 +500,12 @@ export default function piGoals(pi: ExtensionAPI): void {
 				const entries = [...event.entries, ...(aside ? [{ type: "custom_message" as const, customType: USER_ONLY, content: aside, display: true, details: { summary: `reviewer, for you: ${aside.split("\n")[1]?.replace(/^[^:]*: /, "")}` } }] : [])];
 				const stop = (content: string) => ({ type: "custom_message" as const, customType: "goals-stop", content, display: true, details: { summary: "error" in reviewed ? undefined : `stop reviewed: ${reviewed.verdict} · ${reviewed.reason}` } });
 				if ("error" in reviewed) note = `${prompts.stopJudgeFailed(reviewed.error)} ${note}`;
-				else if (reviewed.verdict !== "continue") return { entries: [...entries, stop(prompts.stopAccepted(reviewed.verdict, reviewed.reason))] };
-				else { continues++; return { entries: [...entries, stop(prompts.stopContinue(reviewed.reason, reviewed.next) + prompts.skillsReminder(read()))], continue: true }; }
+				else if (reviewed.verdict === "wait" || reviewed.verdict === "blocked") return { entries: [...entries, stop(prompts.stopAccepted(reviewed.verdict, reviewed.reason))] };
+				else {
+					continues++;
+					const body = reviewed.verdict === "step_back" ? prompts.stopStepBack(reviewed.reason, reviewed.next) : prompts.stopContinue(reviewed.reason, reviewed.next);
+					return { entries: [...entries, stop(body + prompts.skillsReminder(read()))], continue: true };
+				}
 			}
 			continues++;
 			return { entries: [...event.entries, { type: "custom_message" as const, customType: "goals-stop", content: note, display: true, details: { summary: "stop: asked to carry on" } }], continue: true };
