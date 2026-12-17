@@ -2,7 +2,7 @@
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { liveDescendants, SUBAGENT_RUNNER } from "../src/index.js";
+import { isPeerRelay, liveDescendants, pickJudgeModel, SUBAGENT_RUNNER } from "../src/index.js";
 import { GOALS, type JudgeReply, setup, withNote } from "./harness.js";
 
 const verdict = (value: unknown): JudgeReply => ({ status: "completed", value });
@@ -124,6 +124,33 @@ describe("stop review", () => {
 		}
 		await expect.poll(() => liveDescendants()).toBe(0);
 		expect((await h.settle()).continue).toBe(true);
+	});
+
+	it("tags peer-agent relays separately from direct user messages in judge history", async () => {
+		const h = await working(verdict({ verdict: "wait", reason: "ok", next: "", comment: "" }));
+		await h.hook("input", { source: "interactive", text: "[from agy/Gemini 4 Neon (/repo) | reply via herdr] Proceed with 27B." });
+		await h.hook("input", { source: "interactive", text: "**From supervisor**\nCheck the logs." });
+		await h.hook("input", { source: "interactive", text: "yes go ahead" });
+		await h.settle("Running 27B fit.");
+		const task = h.requests[0].task as string;
+		expect(isPeerRelay("[from agy/Gemini] hi")).toBe(true);
+		expect(isPeerRelay("yes go ahead")).toBe(false);
+		expect(task).toContain("### Peer agent (relayed, not typed directly by the user),");
+		expect(task).toContain("### User,");
+	});
+
+	it("picks a cross-family enabled available model for the default judge, falling back to the session model", () => {
+		const available = [
+			{ provider: "openai-codex", id: "gpt-6.3-astra" },
+			{ provider: "anthropic", id: "claude-opus-5-5" },
+			{ provider: "openrouter", id: "deepseek/deepseek-v4" },
+			{ provider: "fireworks", id: "glm-5p3-flash" },
+		];
+		const enabled = ["openrouter/deepseek/deepseek-v4", "fireworks/glm-5p3-flash", "anthropic/claude-opus-5-5", "openai-codex/gpt-6.3-astra"];
+		const registry = { getAvailable: () => available } as any;
+		expect(pickJudgeModel({ model: available[0] as any, modelRegistry: registry }, enabled)).toBe("anthropic/claude-opus-5-5");
+		expect(pickJudgeModel({ model: available[1] as any, modelRegistry: registry }, enabled)).toBe("openai-codex/gpt-6.3-astra");
+		expect(pickJudgeModel({ model: available[0] as any, modelRegistry: undefined as any }, enabled)).toBe("openai-codex/gpt-6.3-astra");
 	});
 
 	it("does not review a stop while planning or paused, after an error or abort, or when more work is already queued", async () => {

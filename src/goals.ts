@@ -86,8 +86,8 @@ export function appendEvidence(text: string, entry: string): string {
 	return `${text.slice(0, range[1]).trimEnd()}\n- ${entry}\n${rest ? `\n${rest}` : ""}`;
 }
 
-/** One message the user typed, with the last lines of the agent message it answered. */
-export interface UserMessage { at: string; text: string; before?: string }
+/** One message typed in the session, with the last lines of the agent message it answered. Peer relays are tagged so judges do not confuse them with the user. */
+export interface UserMessage { at: string; text: string; before?: string; peer?: boolean }
 /** wassname 2026-11-27: "first 1000 lines of user messages, last 1000 lines ... each user message with a few lines of prev message". */
 const DIALOGUE_LINES = 1000;
 const MESSAGE_LINES = 60;
@@ -108,7 +108,8 @@ export function dialogue(messages: UserMessage[]): string {
 		// that message; their own "> " quotes say which. A follow-up to the same agent message does not repeat it.
 		const end = lastLines(message.before ?? "", BEFORE_LINES);
 		const before = end && end !== lastLines(messages[index - 1]?.before ?? "", BEFORE_LINES) ? [`(after the agent's message that ended: "… ${end.split("\n").map(crop).join(" / ")}")`] : [];
-		return [`### User, ${message.at}`, ...before, ...kept.map(crop), ""];
+		const who = message.peer ? "Peer agent (relayed, not typed directly by the user)" : "User";
+		return [`### ${who}, ${message.at}`, ...before, ...kept.map(crop), ""];
 	});
 	const cut = lines.length - 2 * DIALOGUE_LINES;
 	return (cut > 0 ? [...lines.slice(0, DIALOGUE_LINES), `… (${cut} lines of the middle of the conversation cut) …`, ...lines.slice(-DIALOGUE_LINES)] : lines).join("\n").trim();

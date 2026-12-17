@@ -2,6 +2,7 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { ContextEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -143,6 +144,48 @@ function lastReply(messages: { role: string; content: unknown }[]): string {
 	return clip(text.trim(), LAST_REPLY_CHARS);
 }
 
+/** Peer-agent messages injected over herdr (`[from ...]`) or pi-intercom (`**From ...**`) are not typed directly by the user. */
+export const isPeerRelay = (text: string) => /^\s*(\[from [^\]]+\]|\*\*From [^\n*]+\*\*)/i.test(text);
+
+const AGGREGATOR_PROVIDERS = new Set(["openrouter", "deepinfra", "fireworks", "together", "groq", "replicate"]);
+/** Broad model family so the default judge can come from a different family than the worker. */
+export function modelFamily(provider: string, id: string): string {
+	const name = `${provider}/${id}`.toLowerCase();
+	if (/\bclaude\b|anthropic/.test(name)) return "anthropic";
+	if (/\b(gpt|codex|o[134])\b|openai/.test(name)) return "openai";
+	if (/\bgemini\b|google/.test(name)) return "google";
+	if (/\bdeepseek\b/.test(name)) return "deepseek";
+	if (/\bglm\b/.test(name)) return "glm";
+	if (/\bqwen\b/.test(name)) return "qwen";
+	return provider.toLowerCase();
+}
+
+function readEnabledModels(agentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi/agent")): string[] {
+	try {
+		const raw = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8")) as { enabledModels?: unknown };
+		return Array.isArray(raw.enabledModels) ? raw.enabledModels.filter((m): m is string => typeof m === "string") : [];
+	} catch { return []; }
+}
+
+/** Pick an enabled, available model from a different family than the worker; fall back to the session model. */
+export function pickJudgeModel(ctx: Pick<ExtensionContext, "model" | "modelRegistry">, enabled = readEnabledModels()): string | undefined {
+	if (!ctx.model) return undefined;
+	const same = `${ctx.model.provider}/${ctx.model.id}`;
+	const available = ctx.modelRegistry?.getAvailable?.();
+	if (!available?.length || !enabled.length) return same;
+	const byKey = new Map(available.map((m) => [`${m.provider}/${m.id}`, m]));
+	const workerFamily = modelFamily(ctx.model.provider, ctx.model.id);
+	const candidates = enabled
+		.map((key) => byKey.get(key))
+		.filter((m): m is NonNullable<typeof m> => m !== undefined && modelFamily(m.provider, m.id) !== workerFamily);
+	if (!candidates.length) return same;
+	const direct = candidates.filter((m) => !AGGREGATOR_PROVIDERS.has(m.provider.toLowerCase()));
+	const pool = direct.length ? direct : candidates;
+	const strong = pool.filter((m) => !/\b(flash|mini|lite|haiku|nano)\b/i.test(m.id));
+	const chosen = (strong.length ? strong : pool)[0];
+	return `${chosen.provider}/${chosen.id}`;
+}
+
 export default function piGoals(pi: ExtensionAPI): void {
 	let state = initial("");
 	let generation = 0;
@@ -163,16 +206,16 @@ export default function piGoals(pi: ExtensionAPI): void {
 	const keepFeedback = (review: string, feedback = "", comment = "") => { if (feedback.trim() || comment.trim()) pi.appendEntry(JUDGE_NOTES, { at: stamp(), review, comment: comment.trim(), feedback: feedback.trim() }); };
 	const read = () => readFileSync(state.file!, "utf8");
 	const save = (text: string) => writeFileSync(state.file!, text);
-	const judgeModel = (ctx: ExtensionContext) => state.model ?? (ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined);
+	const judgeModel = (ctx: ExtensionContext) => state.model ?? pickJudgeModel(ctx);
 	const said = (ctx: ExtensionContext) => ctx.sessionManager.getBranch().flatMap((entry) => entry.type === "custom" && entry.customType === USER_MESSAGE ? [entry.data as UserMessage] : []);
 	/** For the worker after compaction: its newest exchanges with the user. For a judge: the whole history, within its line budget. */
 	const recent = (ctx: ExtensionContext) => dialogue(said(ctx).slice(-RECENT_MESSAGES));
 	const history = (ctx: ExtensionContext) => dialogue(said(ctx));
-	/** Keep what the user typed, with the end of the agent message they were answering. */
+	/** Keep what the user typed (or a tagged peer relay), with the end of the agent message it answered. */
 	function keepMessage(ctx: ExtensionContext, text: string) {
 		const replies = ctx.sessionManager.getBranch().flatMap((entry) => entry.type === "message" && entry.message.role === "assistant" ? [entry.message] : []);
 		const before = lastLines(lastReply(replies.slice(-1)), BEFORE_LINES);
-		pi.appendEntry(USER_MESSAGE, { at: stamp(), text: clip(text, MESSAGE_CHARS), ...(before ? { before } : {}) } satisfies UserMessage);
+		pi.appendEntry(USER_MESSAGE, { at: stamp(), text: clip(text, MESSAGE_CHARS), ...(before ? { before } : {}), ...(isPeerRelay(text) ? { peer: true } : {}) } satisfies UserMessage);
 	}
 	function pageMoved(): boolean {
 		const now = split(read()).page;
@@ -327,7 +370,7 @@ export default function piGoals(pi: ExtensionAPI): void {
 				if (arg === "judge" || arg.startsWith("judge ")) {
 					const value = arg.slice(5).trim();
 					state = { ...state, judge: value !== "off", model: ["", "on", "off"].includes(value) ? undefined : value };
-					persist(); ctx.ui.notify(`Judge ${state.judge ? state.model ?? "uses the session model" : "disabled: completion is self-verification, and a stop is not reviewed"}.`, "info"); return;
+					persist(); ctx.ui.notify(`Judge ${state.judge ? state.model ?? `auto cross-family (${pickJudgeModel(ctx) ?? "session model"})` : "disabled: completion is self-verification, and a stop is not reviewed"}.`, "info"); return;
 				}
 				if (arg !== "new" && !arg.startsWith("new ")) throw new Error("Use /goals new [idea], review, replan, pause, resume, clear, or judge.");
 				if (state.file) throw new Error("Clear the current goal before starting a new one; the file is preserved.");
