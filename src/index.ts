@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { ContextEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
+import { sliceByColumn, Text, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import type { UserMessage } from "./goals.js";
 import { appendEvidence, BEFORE_LINES, dialogue, keepPage, lastLines, lineCount, NOTE_LINES, NOTES, needsYou, noteIsReadable, PAGE_WORDS, READ_WORDS, section, split, stamp, widgetLines, wordCount } from "./goals.js";
@@ -23,7 +23,6 @@ const RECENT_MESSAGES = 5;
 const MESSAGE_CHARS = 4000;
 const LAST_REPLY_CHARS = 8000;
 const STOP_JUDGE_MS = 180_000;
-const STOP_LINE_CHARS = 140;
 /** Continuations after one wake from outside (the user, a reminder, a job notice): a mistaken reviewer cannot spin. */
 const MAX_CONTINUES = 10;
 interface State {
@@ -580,14 +579,34 @@ export default function piGoals(pi: ExtensionAPI): void {
 			if (watched()) page = split(read()).page;
 		} catch (error) { ctx.ui.notify(String(error), "error"); }
 	});
-	// Each stop adds up to two messages; they show one dim line each, and Ctrl+O shows them in full.
+	// Pi rebuilds each message on Ctrl+O; clicks only change this instance.
 	for (const customType of ["goals-stop", USER_ONLY]) {
 		pi.registerMessageRenderer<{ summary?: string }>(customType, (message, { expanded }, theme) => {
 			const text = typeof message.content === "string" ? message.content : "";
+			const full = new Text(text, 0, 0);
 			const summary = message.details?.summary;
-			if (expanded || !summary) return new Text(text, 0, 0);
-			const line = summary.replace(/\s+/g, " ");
-			return new Text(theme.fg("dim", `◦ ${line.length > STOP_LINE_CHARS ? `${line.slice(0, STOP_LINE_CHARS)}… (ctrl+o)` : line}`), 0, 0);
+			if (!summary) return full;
+			const preview = `◦ ${summary.replace(/\s+/g, " ")}`;
+			let cached: { width: number; lines: string[] } | undefined;
+			return {
+				render(width) {
+					if (expanded) return full.render(width);
+					if (cached?.width === width) return cached.lines;
+					const lines = wrapTextWithAnsi(preview, width);
+					if (lines.length > 2) {
+						const hint = width >= 40 ? "… (click / ctrl+o)" : "…";
+						lines[1] = sliceByColumn(lines[1], 0, width - visibleWidth(hint), true) + hint;
+					}
+					cached = { width, lines: lines.slice(0, 2).map(line => theme.fg("dim", line)) };
+					return cached.lines;
+				},
+				handleMouse(event) {
+					if (event.type !== "click" || event.button !== "left") return undefined;
+					expanded = !expanded;
+					return { handled: true };
+				},
+				invalidate() { cached = undefined; full.invalidate(); },
+			};
 		});
 	}
 	pi.on("session_shutdown", async () => { generation++; stopReview?.abort(); });

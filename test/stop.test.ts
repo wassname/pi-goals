@@ -1,6 +1,7 @@
 // A stop with the goal open: the fresh judge decides whether the agent goes back to work.
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
+import { visibleWidth } from "@earendil-works/pi-tui";
 import { describe, expect, it } from "vitest";
 import { isPeerRelay, liveDescendants, pickJudgeModel, SUBAGENT_RUNNER } from "../src/index.js";
 import { GOALS, type JudgeReply, setup, withNote } from "./harness.js";
@@ -61,6 +62,29 @@ describe("stop review", () => {
 		const context = await h.hook("context", { messages: [{ role: "user", content: "go" }, { role: "custom", customType: "goals-user-only", content: aside.content }] });
 		expect(context.messages).toEqual([{ role: "user", content: "go" }]);
 		expect(h.ctx.sessionManager.getEntries().filter((e: any) => e.customType === "pi-goals-judge-notes").map((e: any) => e.data.comment)).toEqual(["The demo runs on a spectrum direction before the planted-state check."]);
+	});
+
+	it("previews two terminal rows and toggles just the clicked review", () => {
+		const h = setup();
+		const theme = { fg: (_c: string, t: string) => t };
+		const summary = "Review 測試 ".repeat(16) + "end";
+		const reviews = ["goals-stop", "goals-user-only"].map(customType =>
+			h.renderers.get(customType)({ customType, content: `Full ${customType}`, details: { summary } }, { expanded: false }, theme));
+		for (const [index, review] of reviews.entries()) {
+			const preview = review.render(51);
+			expect(preview).toHaveLength(2);
+			for (const line of preview) expect(visibleWidth(line)).toBeLessThanOrEqual(51);
+			expect(preview[1]).toContain("…");
+			expect(review.render(120)[1]).toContain("end");
+			expect(review.handleMouse({ type: "wheel", button: "none" })).toBeUndefined();
+			expect(review.handleMouse({ type: "click", button: "right" })).toBeUndefined();
+			const click = { type: "click", button: "left" };
+			expect(review.handleMouse(click)).toMatchObject({ handled: true });
+			expect(review.render(51)[0]).toContain("Full");
+			expect(reviews[1 - index].render(51)).toEqual(preview);
+			review.handleMouse(click);
+			expect(review.render(51)).toEqual(preview);
+		}
 	});
 
 	it("keeps going while the agent acts, stops asking once it answers without tools, and starts again after a wake from outside", async () => {
