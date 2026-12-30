@@ -109,8 +109,8 @@ describe("stop review", () => {
 	it.each([
 		// A real child process whose command line carries the runner's path, as a background subagent's does.
 		["subagent", () => spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)", "--", `/x/node_modules/${SUBAGENT_RUNNER}-preload.mjs`], { stdio: "ignore" })],
-		// A background process of the process tool: a login shell started directly by Pi.
-		["background process", () => spawn("/bin/bash", ["-lc", "sleep 30"], { stdio: "ignore", detached: true })],
+		// Keep the login shell alive: bash can exec an external command like sleep, replacing its own argv.
+		["background process", () => spawn("/bin/bash", ["-lc", "read -t 30"], { detached: true })],
 	])("leaves the agent idle while a %s of this session is running, and reviews the stop once it has exited", async (_kind, start) => {
 		const h = await working(verdict({ verdict: "continue", reason: "r", next: "n", comment: "" }));
 		const child = (start as () => ReturnType<typeof spawn>)();
