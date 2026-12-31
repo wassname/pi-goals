@@ -35,7 +35,7 @@ export const goalsTemplate = `\
 
 ## Result mock-up
 
-<what the user is shown when it works: about 20 lines under 80 columns, a blank line between parts; placeholders, not measurements>
+<what the user is shown when it works: about 20 lines under 80 columns, a blank line between parts; placeholders, not measurements. Every line and column must earn its ink (Tufte): a table is often best for comparing runs, paired with the answer and how we know (why the table means what it says); if using a table, put one clear primary metric in column 2, rank rows best-first, and add a caption below>
 
 ## ${SLOP} Concepts
 
@@ -95,7 +95,7 @@ I propose this goal wording:
 
 GOAL: one plain paragraph in the user's words: what they want and how they will judge it (pseudocode if more exact). Keep concrete deliverables; tests and reports support a goal and never replace it. Write for one easy read (known before new, plain words then precise term in brackets); move method detail to Notes.
 
-RESULT MOCK-UP: what the user will see when it works (~20 lines, under 80 columns, blank lines between parts). Use placeholders or clearly labelled examples, never invented numbers; show how working, not working, and unclear results read.
+RESULT MOCK-UP: what the user will see when it works (~20 lines, under 80 columns, blank lines between parts). Use placeholders or clearly labelled examples, never invented numbers; show how working, not working, and unclear results read. Make every line and column earn its ink (Tufte): a table is often best for comparing conditions, paired with the direct answer and how we know (why the table says what it says); when using a table, follow markdown-tables (one clear primary metric in column 2 with one number per cell and direction arrow glued to header, ranked best-first, and a short caption below).
 
 wdyt?
 
